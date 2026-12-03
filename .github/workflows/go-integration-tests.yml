@@ -24,7 +24,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # APIFY_TOKEN is an environment secret of the `tests` environment.
-    environment: tests
+    environment:
+      name: tests
+      deployment: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4.4.0
