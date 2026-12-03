@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `StoreCollectionClient.Search`, with `StoreSearchOptions` and `StoreSearchResult`, for a text
+  search of the Store. The API answers it with one page of at most 100 Actors by relevance, and
+  `Search` sends one request, requires a non-empty `Search`, and returns the Actors and the limit.
 - `KeyValueStoreClient.SetRecordStream` and `SetRecordStreamWithEncoding`, `ActorClient.StartStream`
   and `CallStream`, and `TaskClient.StartStream` and `CallStream`, which send an `io.Reader` as the
   record value or the run input, so a large body is not held in memory. The stream is sent once,
@@ -17,24 +20,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An `io.Reader` as `ActorServerRequestOptions.Body`, sent the same way. Before, it was serialized
   as JSON.
 - `ActorStoreListItem.Categories`, `Stats` (the new `StoreActorStats`) and `IsVerified`.
+- `TaskStartOptions.Log`. `TaskClient.Call` and `CallStream` now redirect the log of the run while
+  they wait, as `ActorClient.Call` does. Set `Log.Disabled` to turn it off.
+- `StreamedLogOptions.Since` and `StreamedLog.LastRedirectedAt`. A log stream that is cut off while
+  the run goes on is reopened, and the redirection resumes after the last redirected message.
 
 ### Changed
 
+- `StoreListOptions` no longer has `Search` and `SortBy`, so `StoreCollectionClient.List` and
+  `Iterate` go through the Store in Store order. Use `StoreCollectionClient.Search` for a query:
+  paging through a search repeated the same Actors without end, as the API ignores the offset for it.
 - `categories`, `stats` and `isVerified` of a Store Actor are no longer in
   `ActorStoreListItem.Extra`.
-- `StoreCollectionClient.Iterate` with `StoreListOptions.Search` set makes one request and yields
-  each Actor once. The API ignores the offset for a search, so paging through it repeated the same
-  Actors without end.
 - `ActorVersionCollectionClient.Create` and `ActorVersionClient.Update` use the long timeout tier,
   since a version can carry its source files.
-- Updated the documentation of `StoreListOptions` to the OpenAPI specification: the single-page
-  search, the comma-separated `Category` IDs, and `IncludeUnrunnableActors`, `ResponseFormat` and
-  `AllowsAgenticUsers`.
+- Updated the documentation of `StoreListOptions` to the OpenAPI specification: the comma-separated
+  `Category` IDs, and `IncludeUnrunnableActors` and `ResponseFormat`.
+- Documented that the signature of `DatasetClient.CreateItemsPublicURL` and
+  `KeyValueStoreClient.CreateKeysPublicURL` grants access to everything in the storage, and when
+  `BuildClient.GetOpenAPIDefinition` needs a token.
 - Added the `APIFY_AI` run origin to the `LastRunOptions.Origin` examples.
+- `APISpecVersion` is `v2-2026-12-02T102104Z`.
+
+### Removed
+
+- `StoreListOptions.AllowsAgenticUsers`, as the API no longer has the filter.
 
 ### Deprecated
 
-- `StoreListOptions.SortBy`, which the API ignores.
+- `StreamedLogOptions.FromStart`. Use `Since`.
 
 ## [0.16.2] - 2026-11-24
 

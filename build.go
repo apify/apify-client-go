@@ -89,6 +89,9 @@ func (c *BuildClient) WaitForFinish(ctx context.Context, waitSecs *int64) (Build
 
 // GetOpenAPIDefinition returns the OpenAPI definition generated for the build, or
 // (nil, false, nil) if it is not available. The result is the raw OpenAPI document.
+//
+// The API needs no token for this if the Actor is public or if the build's owner has set general
+// resource access to "Anyone with ID can read". Otherwise, the token must have access to the build.
 func (c *BuildClient) GetOpenAPIDefinition(ctx context.Context) (json.RawMessage, bool, error) {
 	resp, err := getRaw(ctx, c.ctx, "openapi.json", NewQueryParams())
 	if err != nil {

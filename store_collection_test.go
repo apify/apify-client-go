@@ -26,32 +26,65 @@ func (b *searchIgnoringOffsetBackend) Do(req *http.Request) (*http.Response, err
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(page))}, nil
 }
 
-// With Search set the API returns one page and ignores the offset, so the iterator makes one
-// request and yields each actor once.
-func TestStoreIterateWithSearchFetchesOnePage(t *testing.T) {
+// Search sends one request for the query with the filters and no offset, and returns the Actors
+// with the limit of the page, but not the total and the offset that a search fills with the count.
+func TestStoreSearchSendsOneRequestAndReturnsItemsAndLimit(t *testing.T) {
 	backend := &searchIgnoringOffsetBackend{}
-	it := testClient(backend, 0).Store().Iterate(StoreListOptions{Search: Ptr("scraper"), Offset: Ptr(int64(7))}, Ptr(int64(1)))
+	result, err := testClient(backend, 0).Store().Search(context.Background(), StoreSearchOptions{
+		Search:                  "scraper",
+		Limit:                   Ptr(int64(5)),
+		Category:                Ptr("AI_AND_ML"),
+		Username:                Ptr("apify"),
+		PricingModel:            Ptr("FREE"),
+		IncludeUnrunnableActors: Ptr(true),
+		ResponseFormat:          Ptr("agent"),
+		IncludeInputSchema:      Ptr(true),
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
 	var ids []string
-	for {
-		item, err := it.Next(context.Background())
-		if err != nil {
-			t.Fatalf("Next: %v", err)
-		}
-		if item == nil {
-			break
-		}
+	for _, item := range result.Items {
 		ids = append(ids, item.ID)
 	}
-	if strings.Join(ids, ",") != "a1,a2" {
-		t.Errorf("expected each actor once, got %v", ids)
+	if strings.Join(ids, ",") != "a1,a2" || result.Limit != 100 {
+		t.Errorf("expected Actors a1,a2 with limit 100, got %v with limit %d", ids, result.Limit)
 	}
-	if len(backend.urls) != 1 || !strings.Contains(backend.urls[0], "search=scraper") || strings.Contains(backend.urls[0], "offset=") {
-		t.Errorf("expected one request for the search without an offset, got %v", backend.urls)
+	if len(backend.urls) != 1 {
+		t.Fatalf("expected one request, got %v", backend.urls)
+	}
+	for _, want := range []string{"search=scraper", "limit=5", "category=AI_AND_ML", "username=apify", "pricingModel=FREE", "includeUnrunnableActors=1", "responseFormat=agent", "includeInputSchema=1"} {
+		if !strings.Contains(backend.urls[0], want) {
+			t.Errorf("expected %q in the request URL, got %s", want, backend.urls[0])
+		}
+	}
+	for _, unwanted := range []string{"offset=", "sortBy="} {
+		if strings.Contains(backend.urls[0], unwanted) {
+			t.Errorf("did not expect %q in the request URL, got %s", unwanted, backend.urls[0])
+		}
 	}
 }
 
-// Without Search the iterator still pages through the Store with the offset.
-func TestStoreIterateWithoutSearchAdvancesTheOffset(t *testing.T) {
+// An empty query is not a search: the API would answer it with the Store listing.
+func TestStoreSearchRejectsAnEmptyQuery(t *testing.T) {
+	backend := &searchIgnoringOffsetBackend{}
+	if _, err := testClient(backend, 0).Store().Search(context.Background(), StoreSearchOptions{}); err == nil {
+		t.Fatal("expected an error for an empty query")
+	}
+	if len(backend.urls) != 0 {
+		t.Errorf("expected no request, got %v", backend.urls)
+	}
+}
+
+func TestStoreSearchReturnsAPIErrors(t *testing.T) {
+	backend := &mockBackend{responses: []mockResponse{{status: 400, body: `{"error":{"type":"invalid-input","message":"unknown category"}}`}}}
+	if _, err := testClient(backend, 0).Store().Search(context.Background(), StoreSearchOptions{Search: "x", Category: Ptr("NOPE")}); err == nil {
+		t.Fatal("expected the API error")
+	}
+}
+
+// The iterator pages through the Store with the offset.
+func TestStoreIterateAdvancesTheOffset(t *testing.T) {
 	backend := &mockBackend{responses: []mockResponse{
 		{status: 200, body: `{"data":{"total":3,"offset":0,"count":2,"limit":2,"items":[{"id":"a1"},{"id":"a2"}]}}`},
 		{status: 200, body: `{"data":{"total":3,"offset":2,"count":1,"limit":2,"items":[{"id":"a3"}]}}`},

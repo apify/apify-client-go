@@ -305,6 +305,10 @@ func (c *DatasetClient) GetStatistics(ctx context.Context) (json.RawMessage, err
 //
 // If the dataset has a URL signing secret key, the URL is signed, so it works without a token.
 // expiresInSecs is the validity of a signed URL, nil for no expiry, and it must be positive.
+//
+// The signature grants read access to all items of the dataset until it expires. The options are
+// added to the URL as plain query parameters that the signature does not cover, so they only set
+// the default shape of the response: anyone who holds the URL can change or remove them.
 func (c *DatasetClient) CreateItemsPublicURL(ctx context.Context, options DatasetListItemsOptions, expiresInSecs *int64) (string, error) {
 	return c.CreateItemsPublicURLWithFormat(ctx, options, expiresInSecs, "")
 }

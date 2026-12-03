@@ -2,28 +2,34 @@
 
 ## Apify Store
 
-Browse public Actors with `client.Store()`:
+Browse and search public Actors with `client.Store()`. The API serves the Store in two ways, and the client has a method for each: `List` and `Iterate` go through the whole Store in Store order, page by page, and `Search` returns the Actors that match a query best, as a single page.
 
 | Method | Description |
 | --- | --- |
-| `List(ctx, StoreListOptions) (PaginationList[ActorStoreListItem], error)` | One page of Store Actors. |
-| `Iterate(StoreListOptions, chunkSize *int64) *StoreActorIterator` | Lazy iterator over matching Actors. `Limit` caps the total yielded; `chunkSize` is the page size. With `Search` set, it makes one request: `Limit` is the page size, `chunkSize` is ignored and at most 100 Actors are yielded. |
+| `List(ctx, StoreListOptions) (PaginationList[ActorStoreListItem], error)` | One page of Store Actors in Store order. |
+| `Iterate(StoreListOptions, chunkSize *int64) *StoreActorIterator` | Lazy iterator over matching Actors in Store order. `Limit` caps the total yielded; `chunkSize` is the page size. |
+| `Search(ctx, StoreSearchOptions) (StoreSearchResult, error)` | The Actors that match a text query best, best match first, as a single page of at most 100. |
 
 `StoreListOptions` (all fields optional):
 
 | Field | Type | Meaning |
 |---|---|---|
-| `Offset` | `*int64` | Number of Actors to skip. The API ignores it when `Search` is set. |
-| `Limit` | `*int64` | Maximum number of Actors to return. The default and the maximum are 1000, or 100 when `Search` is set, where a larger value is reduced to 100. |
-| `Search` | `*string` | Search query. Results are ranked by relevance and returned as a single page of at most 100 Actors, with no second page. Narrow them with `Category`, `Username` or `PricingModel`. |
-| `SortBy` | `*string` | Deprecated: the API ignores it. Results are ordered by relevance when `Search` is set, and by Store position otherwise. Sort the results on the client for another order. |
+| `Offset` | `*int64` | Number of Actors to skip. |
+| `Limit` | `*int64` | Maximum number of Actors to return. The default and the maximum are 1000. |
 | `Category` | `*string` | Filter Actors by category. Takes one or more category IDs, separated by commas and case-insensitive; an Actor must match all of them, for example `AI_AND_ML`. An unknown category makes the API answer with a 400 error. |
 | `Username` | `*string` | Filter Actors by owner username. |
 | `PricingModel` | `*string` | Filter by pricing model. Accepted values: `FREE`, `PRICE_PER_DATASET_ITEM`, `PAY_PER_EVENT`. |
 | `IncludeUnrunnableActors` | `*bool` | Turn off the safety filter that leaves out Actors that are not safe to run automatically, such as those of developers without a verified identity and Actors with full permissions that have few users. |
-| `AllowsAgenticUsers` | `*bool` | `true` returns only Actors that allow agentic users, and `false` only Actors that do not. |
 | `ResponseFormat` | `*string` | Shape of the response. `full` (default) returns every field, and `agent` a reduced field set for LLM consumers, in which `URL`, `UserPictureURL`, `IsVerified` and the optional `Stats` counts are `nil`. |
 | `IncludeInputSchema` | `*bool` | Add to each Actor an `inputSchema` field with a compact version of its default build's input schema. With it set, the API defaults `Limit` to 10 and does not accept a larger one. |
+
+`StoreSearchOptions` has the same `Limit`, `Category`, `Username`, `PricingModel`, `IncludeUnrunnableActors`, `ResponseFormat` and `IncludeInputSchema` fields, with these differences: there is no `Offset`, as the API ignores it for a search, `Limit` defaults to 100 and is reduced to 100 if larger, and `Search` is added.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `Search` | `string` | Text to search for. Required: `Search` returns an error, without a request, if it is empty. |
+
+`StoreSearchResult` has the fields `Items` (`[]ActorStoreListItem`, best match first) and `Limit` (`int64`, the number of Actors the API allowed in the result). The API sends no next page and does not report how many Actors match in total, so a result with `len(Items) == Limit` can be cut off: narrow it down with a more specific query or with `Category`, `Username` or `PricingModel`.
 
 Each item is an `ActorStoreListItem`:
 
@@ -51,6 +57,15 @@ for {
 	if actor == nil {
 		break
 	}
+	fmt.Println(actor.Title, actor.ID)
+}
+
+// Find the Actors that match a query best.
+result, err := client.Store().Search(ctx, apify.StoreSearchOptions{Search: "web scraper", Limit: apify.Ptr(int64(10))})
+if err != nil {
+	log.Fatal(err)
+}
+for _, actor := range result.Items {
 	fmt.Println(actor.Title, actor.ID)
 }
 ```

@@ -237,11 +237,7 @@ func (c *ActorClient) callAndWait(ctx context.Context, options ActorStartOptions
 		return ActorRun{}, err
 	}
 	// Use the root client's run client so polling targets the canonical run route.
-	runClient := c.root.Run(run.ID)
-	streamed := startLogRedirection(ctx, runClient, options.Log)
-	finished, err := runClient.WaitForFinish(ctx, waitSecs)
-	stopLogRedirection(ctx, streamed, options.Log)
-	return finished, err
+	return waitForFinishWithLog(ctx, c.root.Run(run.ID), options.Log, waitSecs)
 }
 
 // Build builds the given version of the Actor and returns the created build.

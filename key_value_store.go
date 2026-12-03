@@ -394,6 +394,8 @@ func (c *KeyValueStoreClient) GetRecordPublicURL(ctx context.Context, key string
 // As with GetRecordPublicURL, a signature is appended for private stores. expiresInSecs
 // optionally bounds the validity of a signed URL (nil for non-expiring); it must be positive, and
 // a zero or negative value is an error returned before any request is sent.
+//
+// The signature grants access to the list of all keys of the store until it expires.
 func (c *KeyValueStoreClient) CreateKeysPublicURL(ctx context.Context, expiresInSecs *int64) (string, error) {
 	if err := validateExpiresInSecs(expiresInSecs); err != nil {
 		return "", err

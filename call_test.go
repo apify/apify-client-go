@@ -35,7 +35,7 @@ func TestCallStartsWithoutATimeout(t *testing.T) {
 	})
 	t.Run("Task Call", func(t *testing.T) {
 		backend := &slowBackend{delay: slowResponseDelay, body: run}
-		if _, err := slowClient(backend).Task("t").Call(context.Background(), nil, TaskStartOptions{}, Ptr(int64(0))); err != nil {
+		if _, err := slowClient(backend).Task("t").Call(context.Background(), nil, TaskStartOptions{Log: noLogRedirection}, Ptr(int64(0))); err != nil {
 			t.Fatalf("Task Call: %v", err)
 		}
 		if n := backend.calls.Load(); n != 2 {

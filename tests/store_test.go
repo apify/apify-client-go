@@ -69,29 +69,45 @@ func TestListStoreIncludeInputSchema(t *testing.T) {
 	}
 }
 
-// TestIterateStoreSearch iterates a search, which the API answers with a single page: each Actor
-// comes once, and the iteration ends.
-func TestIterateStoreSearch(t *testing.T) {
+// TestSearchStore searches the Store, which the API answers with a single page ordered by
+// relevance: every Actor comes once, within the limit.
+func TestSearchStore(t *testing.T) {
 	client := requireClient(t)
 	ctx, cancel := testContext(t)
 	defer cancel()
 
-	it := client.Store().Iterate(apify.StoreListOptions{Search: ptr("web scraper")}, ptr(int64(5)))
+	result, err := client.Store().Search(ctx, apify.StoreSearchOptions{Search: "web scraper", Limit: ptr(int64(5))})
+	if err != nil {
+		t.Fatalf("Store().Search: %v", err)
+	}
+	if len(result.Items) == 0 || len(result.Items) > 5 {
+		t.Fatalf("expected between 1 and 5 Actors, got %d", len(result.Items))
+	}
+	if result.Limit != 5 {
+		t.Fatalf("expected the limit of the result to be 5, got %d", result.Limit)
+	}
 	seen := map[string]bool{}
-	for {
-		item, err := it.Next(ctx)
-		if err != nil {
-			t.Fatalf("iterate: %v", err)
-		}
-		if item == nil {
-			break
-		}
+	for _, item := range result.Items {
 		if seen[item.ID] {
-			t.Fatalf("Actor %s was yielded twice", item.ID)
+			t.Fatalf("Actor %s was returned twice", item.ID)
 		}
 		seen[item.ID] = true
 	}
-	if len(seen) == 0 {
-		t.Fatal("expected the search to find Actors")
+}
+
+// TestSearchStoreWithFilters narrows a search with the filters shared with the listing.
+func TestSearchStoreWithFilters(t *testing.T) {
+	client := requireClient(t)
+	ctx, cancel := testContext(t)
+	defer cancel()
+
+	result, err := client.Store().Search(ctx, apify.StoreSearchOptions{Search: "scraper", Username: ptr("apify"), Limit: ptr(int64(3))})
+	if err != nil {
+		t.Fatalf("Store().Search with a username: %v", err)
+	}
+	for _, item := range result.Items {
+		if item.Username != "apify" {
+			t.Fatalf("expected only Actors of apify, got %s of %s", item.ID, item.Username)
+		}
 	}
 }

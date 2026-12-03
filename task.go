@@ -74,6 +74,11 @@ type TaskStartOptions struct {
 	// WaitForResources retries the start while the API rejects it for lack of resources. See
 	// [ActorStartOptions.WaitForResources].
 	WaitForResources *int64
+	// Log configures the redirection of the run's log that [TaskClient.Call] and
+	// [TaskClient.CallStream] do while they wait (see [StreamedLog]). Nil redirects it to
+	// os.Stderr with the default prefix; set Log.Disabled to turn the redirection off. Start and
+	// StartStream ignore it.
+	Log *StreamedLogOptions
 }
 
 func (o TaskStartOptions) apply(q *QueryParams) {
@@ -133,28 +138,33 @@ func (c *TaskClient) startStreamWithTimeout(ctx context.Context, input io.Reader
 // CallStream starts the task with a stream as its input ([TaskClient.StartStream]) and waits for
 // it to finish, exactly like [TaskClient.Call] but for a streamed input.
 func (c *TaskClient) CallStream(ctx context.Context, input io.Reader, options TaskStartOptions, waitSecs *int64) (ActorRun, error) {
-	return c.callAndWait(ctx, waitSecs, func(timeout time.Duration) (ActorRun, error) {
+	return c.callAndWait(ctx, options, waitSecs, func(timeout time.Duration) (ActorRun, error) {
 		return c.startStreamWithTimeout(ctx, input, options, timeout)
 	})
 }
 
 // Call starts the task and waits for it to finish. waitSecs bounds the wait, and nil waits
-// indefinitely. The start request and the polls have no timeout of their own, so ctx bounds the
-// whole call.
+// indefinitely.
+//
+// While it waits, it redirects the run's log to os.Stderr or options.Log.Output, prefixed with the
+// Actor name and the run ID (see [StreamedLog]). Set options.Log.Disabled to turn that off.
+//
+// The start request and the polls have no timeout of their own, so ctx bounds the whole call.
 func (c *TaskClient) Call(ctx context.Context, input any, options TaskStartOptions, waitSecs *int64) (ActorRun, error) {
-	return c.callAndWait(ctx, waitSecs, func(timeout time.Duration) (ActorRun, error) {
+	return c.callAndWait(ctx, options, waitSecs, func(timeout time.Duration) (ActorRun, error) {
 		return c.startWithTimeout(ctx, input, options, timeout)
 	})
 }
 
 // callAndWait is the shared implementation of Call and CallStream: it starts the run with start,
-// which gets the timeout of the start request, and waits for it to finish.
-func (c *TaskClient) callAndWait(ctx context.Context, waitSecs *int64, start func(timeout time.Duration) (ActorRun, error)) (ActorRun, error) {
+// which gets the timeout of the start request, and waits for it to finish while it redirects the
+// log of the run.
+func (c *TaskClient) callAndWait(ctx context.Context, options TaskStartOptions, waitSecs *int64, start func(timeout time.Duration) (ActorRun, error)) (ActorRun, error) {
 	run, err := start(noRequestTimeout)
 	if err != nil {
 		return ActorRun{}, err
 	}
-	return c.root.Run(run.ID).WaitForFinish(ctx, waitSecs)
+	return waitForFinishWithLog(ctx, c.root.Run(run.ID), options.Log, waitSecs)
 }
 
 // GetInput fetches the task's stored input.

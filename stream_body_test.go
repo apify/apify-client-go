@@ -141,7 +141,7 @@ func TestTaskCallStreamWaitsForTheRun(t *testing.T) {
 		{status: 201, body: startedRun},
 		{status: 200, body: `{"data":{"id":"run1","status":"SUCCEEDED"}}`},
 	}}
-	run, err := streamClient(backend).Task("t").CallStream(context.Background(), strings.NewReader(`{"a":1}`), TaskStartOptions{}, nil)
+	run, err := streamClient(backend).Task("t").CallStream(context.Background(), strings.NewReader(`{"a":1}`), TaskStartOptions{Log: noLogRedirection}, nil)
 	if err != nil || run.Status != "SUCCEEDED" {
 		t.Fatalf("CallStream: %+v, %v", run, err)
 	}
