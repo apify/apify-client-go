@@ -51,6 +51,9 @@ type logBackend struct {
 	blockFullLog bool
 	// holdStream keeps the live stream open after its body, until the request is canceled.
 	holdStream bool
+	// holdStreamFrom, when positive, keeps open every stream from the one with this 1-based number
+	// on, as holdStream does.
+	holdStreamFrom int
 	// fullLogFailure, when set, makes the read of the whole log fail with this status after
 	// fullLogDelay.
 	fullLogFailure int
@@ -137,7 +140,7 @@ func (b *logBackend) Do(req *http.Request) (*http.Response, error) {
 			if b.streamChunks != nil {
 				reader = &chunkReader{chunks: append([]string(nil), b.streamChunks...)}
 			}
-			if b.holdStream {
+			if b.holdStream || b.holdStreamFrom > 0 && b.streamCalls >= b.holdStreamFrom {
 				reader = &holdingReader{data: reader, ctx: req.Context()}
 			}
 			if b.streamTailErr != nil {
@@ -366,6 +369,41 @@ func TestStreamedLogStoppedWhileWaitingToReopenReadsTheRestOfTheLog(t *testing.T
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return streamed.waitingToReopen() })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	want := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n2026-10-30T10:00:02.000Z c\n"
+	if got := out.String(); got != want {
+		t.Fatalf("every message must be redirected once, in order:\n got %q\nwant %q", got, want)
+	}
+	if backend.fullLogReads() != 1 {
+		t.Fatalf("expected one read of the whole log, got %d", backend.fullLogReads())
+	}
+}
+
+// Stop while the reopened stream is still replaying the messages that were redirected already must
+// not lose the messages after them: the stream is cut off by the grace period, and Stop reads the
+// whole log, skipping what was redirected.
+func TestStreamedLogStoppedWhileTheReopenedStreamReplaysReadsTheRestOfTheLog(t *testing.T) {
+	ab := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n"
+	full := ab + "2026-10-30T10:00:02.000Z c\n"
+	backend := &logBackend{
+		// The reopened stream replays a, and then holds until it is cut off.
+		streamBodies:   []string{ab, "2026-10-30T10:00:00.000Z a\n"},
+		streamTailErrs: []error{io.ErrUnexpectedEOF, nil},
+		holdStreamFrom: 2,
+		fullLog:        full,
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return backend.streamRequests() == 2 })
 	if err := streamed.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -984,7 +1022,7 @@ func (s *StreamedLog) stoppedEarly() bool {
 	return len(s.done) > 0
 }
 
-// waitingToReopen reports whether the last log stream broke off and no stream has replaced it.
+// waitingToReopen reports whether the last log stream broke off and no stream was opened since.
 func (s *StreamedLog) waitingToReopen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

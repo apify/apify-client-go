@@ -25,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `StoreListOptions` no longer has `Search` and `SortBy`, so `StoreCollectionClient.List` and
-  `Iterate` go through the Store in Store order. Use `StoreCollectionClient.Search` for a query:
-  paging through a search repeated the same Actors without end, as the API ignores the offset for it.
+- `StoreCollectionClient.List` and `Iterate` go through the Store in Store order. Paging through a
+  search repeated the same Actors without end, as the API ignores the offset for it, so a search
+  is now `StoreCollectionClient.Search`.
 - `TaskClient.Call` now redirects the log of the run to `os.Stderr` while it waits, as
   `ActorClient.Call` does. Set `TaskStartOptions.Log.Disabled` to turn it off.
 - An `io.Reader` as `ActorServerRequestOptions.Body` is sent as a stream. Before, it was serialized
@@ -50,8 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- `StoreListOptions.Search` and `SortBy`. Use `StoreCollectionClient.Search`, as the API ignores
-  `sortBy`.
+- `StoreListOptions.Search` (use `StoreCollectionClient.Search`) and `SortBy`, which the API
+  ignores.
 - `StoreListOptions.AllowsAgenticUsers`, as the API no longer has the filter.
 
 ## [0.16.2] - 2026-11-24

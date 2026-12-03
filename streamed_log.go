@@ -93,7 +93,7 @@ type StreamedLog struct {
 	scanned      int // how much of the buffer was searched for message timestamps
 
 	receivedData bool // whether a log stream has delivered a byte since Start
-	streamBroken bool // whether the last log stream broke off and has not been replaced by a healthy one
+	streamBroken bool // whether the last log stream broke off, until a new stream is opened
 	// lastRedirected is the time of the last redirected message, and lastRedirectedCount how many
 	// redirected messages carry it, since several messages can share a millisecond.
 	lastRedirected      time.Time
@@ -191,8 +191,9 @@ func (s *StreamedLog) Start(ctx context.Context) error {
 }
 
 // Stop ends the redirection and returns the error that stopped it early, if any. Messages in
-// flight get up to one second. If the stream delivered nothing, Stop reads the whole log in one
-// request, so that a short run is not lost. ctx bounds the wait, the final read included: when it
+// flight get up to one second. If the stream delivered nothing, or was cut off and its replacement
+// has not caught up, Stop reads the whole log in one request and redirects what is missing, so that
+// a short run is not lost. ctx bounds the wait, the final read included: when it
 // ends first, Stop returns its error, unless the context given to Start ended first, which ends
 // the redirection on purpose. It returns an error if the redirection is not running or is already
 // stopping.
@@ -319,9 +320,10 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 			s.flush()
 			return readErr
 		}
-		if s.gotData() && !brokeOff {
+		if s.gotData() && !brokeOff && !s.isStopping() {
 			// The stream ended after it had delivered data: it carried the whole log of a
-			// finished run.
+			// finished run. A stream that Stop cut off goes on below, as its replay may not
+			// have caught up.
 			s.flush()
 			return nil
 		}
@@ -339,7 +341,11 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 	if s.needsFinalRead() {
 		// Stopped before any stream delivered a byte, or before the log caught up after a stream
 		// broke off. The stream's context ends with the grace period, which must not cut this read
-		// short: it ends with the context of the caller's Stop instead.
+		// short: it ends with the context of the caller's Stop instead. The read replays the whole
+		// log, so the messages that were already redirected are skipped, as in a reopened stream.
+		if s.gotData() {
+			s.prepareReopen()
+		}
 		readCtx, cancelRead := s.finalReadContext(parent)
 		body, _, err := s.log.GetBufferWithOptions(readCtx, options)
 		cancelRead()
@@ -359,17 +365,12 @@ func (s *StreamedLog) gotData() bool {
 }
 
 // needsFinalRead reports whether Stop has to read the whole log: no stream delivered anything, or
-// the last stream broke off and its replacement has not reached the last redirected message yet,
-// so the messages after the break are still missing. The messages that were already redirected
-// are skipped, as in a reopened stream.
+// the last stream broke off and no stream replaced it, or its replacement has not reached the last
+// redirected message yet. The messages after the break are still missing then.
 func (s *StreamedLog) needsFinalRead() bool {
 	s.mu.Lock()
-	missing := !s.receivedData || s.streamBroken || !s.replayedUntil.IsZero() && s.replaySkipCount > 0
-	s.mu.Unlock()
-	if missing && s.gotData() {
-		s.prepareReopen()
-	}
-	return missing
+	defer s.mu.Unlock()
+	return !s.receivedData || s.streamBroken || !s.replayedUntil.IsZero() && s.replaySkipCount > 0
 }
 
 // redirectStream redirects one log stream until it ends or Stop cuts it off. It reports whether
