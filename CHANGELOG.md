@@ -25,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `StoreCollectionClient.List` and `Iterate` go through the Store in Store order. Paging through a
+- `StoreCollectionClient.List` and `Iterate` go through Apify Store in Store order. Paging through a
   search repeated the same Actors without end, as the API ignores the offset for it, so a search
-  is now `StoreCollectionClient.Search`.
+  now goes through `StoreCollectionClient.Search`.
 - `TaskClient.Call` now redirects the log of the run to `os.Stderr` while it waits, as
   `ActorClient.Call` does. Set `TaskStartOptions.Log.Disabled` to turn it off.
 - An `io.Reader` as `ActorServerRequestOptions.Body` is sent as a stream. Before, it was serialized

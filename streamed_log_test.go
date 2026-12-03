@@ -403,7 +403,7 @@ func TestStreamedLogStoppedWhileTheReopenedStreamReplaysReadsTheRestOfTheLog(t *
 	if err := streamed.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return backend.streamRequests() == 2 })
+	waitFor(t, func() bool { return backend.streamRequests() == 2 && !streamed.waitingToReopen() })
 	if err := streamed.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}

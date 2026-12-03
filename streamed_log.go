@@ -191,11 +191,12 @@ func (s *StreamedLog) Start(ctx context.Context) error {
 }
 
 // Stop ends the redirection and returns the error that stopped it early, if any. Messages in
-// flight get up to one second. If the stream delivered nothing, or was cut off and its replacement
-// has not caught up, Stop reads the whole log in one request and redirects what is missing, so that
-// a short run is not lost. ctx bounds the wait, the final read included: when it
-// ends first, Stop returns its error, unless the context given to Start ended first, which ends
-// the redirection on purpose. It returns an error if the redirection is not running or is already
+// flight get up to one second. If the stream delivered nothing, a short run that finished before
+// the stream connected would be lost, and if the stream was cut off and its replacement has not
+// caught up, the messages after the cut would be. In both cases Stop reads the whole log in one
+// request and redirects what is missing. ctx bounds the wait, the final read included: when it ends
+// first, Stop returns its error, unless the context given to Start ended first, which ends the
+// redirection on purpose. It returns an error if the redirection is not running or is already
 // stopping.
 func (s *StreamedLog) Stop(ctx context.Context) error {
 	s.mu.Lock()
