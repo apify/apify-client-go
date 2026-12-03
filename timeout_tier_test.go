@@ -3,6 +3,7 @@ package apify
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,6 +27,14 @@ func TestLongTierCallsOutliveTheShortTier(t *testing.T) {
 		}},
 		{"ActorVersion Update", func(c *ApifyClient) error {
 			_, err := c.Actor("a").Version("0.1").Update(ctx, map[string]any{"buildTag": "latest"})
+			return err
+		}},
+		{"Actor StartStream", func(c *ApifyClient) error {
+			_, err := c.Actor("a").StartStream(ctx, strings.NewReader("data"), ActorStartOptions{})
+			return err
+		}},
+		{"Task StartStream", func(c *ApifyClient) error {
+			_, err := c.Task("t").StartStream(ctx, strings.NewReader("{}"), TaskStartOptions{})
 			return err
 		}},
 		{"KeyValueStore RecordExists", func(c *ApifyClient) error {

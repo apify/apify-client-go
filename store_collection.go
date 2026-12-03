@@ -100,7 +100,7 @@ type StoreSearchResult struct {
 	Limit int64
 }
 
-// StoreCollectionClient is a client for browsing and searching the Apify Store (GET /v2/store).
+// StoreCollectionClient is a client for browsing and searching Apify Store (GET /v2/store).
 // The API serves the Store in two ways, and this client has a method for each:
 // [StoreCollectionClient.List] and [StoreCollectionClient.Iterate] go through the whole Store in
 // Store order, page by page, and [StoreCollectionClient.Search] returns the Actors that match a

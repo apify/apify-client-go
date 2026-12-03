@@ -124,9 +124,10 @@ func (c *TaskClient) startWithTimeout(ctx context.Context, input any, options Ta
 // The stream is sent as it is, once: the request is neither compressed nor retried, since a retry
 // would send what the first attempt left of the stream, and a redirect comes back as an error.
 // Hence options.WaitForResources is ignored, as the start is never retried. The client closes the
-// stream when the call ends, if it is an [io.Closer].
+// stream when the call ends, if it is an [io.Closer]. The upload is bound by the "long" timeout
+// tier, as the stream may be large.
 func (c *TaskClient) StartStream(ctx context.Context, input io.Reader, options TaskStartOptions) (ActorRun, error) {
-	return c.startStreamWithTimeout(ctx, input, options, extendForServerWait(c.ctx.mediumTimeout(), options.WaitForFinish))
+	return c.startStreamWithTimeout(ctx, input, options, extendForServerWait(c.ctx.longTimeout(), options.WaitForFinish))
 }
 
 func (c *TaskClient) startStreamWithTimeout(ctx context.Context, input io.Reader, options TaskStartOptions, timeout time.Duration) (ActorRun, error) {

@@ -93,6 +93,7 @@ type StreamedLog struct {
 	scanned      int // how much of the buffer was searched for message timestamps
 
 	receivedData bool // whether a log stream has delivered a byte since Start
+	streamBroken bool // whether the last log stream broke off and has not been replaced by a healthy one
 	// lastRedirected is the time of the last redirected message, and lastRedirectedCount how many
 	// redirected messages carry it, since several messages can share a millisecond.
 	lastRedirected      time.Time
@@ -180,6 +181,7 @@ func (s *StreamedLog) Start(ctx context.Context) error {
 	s.buffer.Reset()
 	s.scanned = 0
 	s.receivedData = false
+	s.streamBroken = false
 	s.replayedUntil = time.Time{}
 	s.replaySkipCount = 0
 	go func() {
@@ -308,6 +310,9 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 			_ = stream.Close()
 			break
 		}
+		s.mu.Lock()
+		s.streamBroken = false
+		s.mu.Unlock()
 		brokeOff, readErr := s.redirectStream(streamCtx, stream)
 		_ = stream.Close()
 		if readErr != nil {
@@ -331,10 +336,10 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 		case <-streamCtx.Done():
 		}
 	}
-	if !s.gotData() {
-		// Stopped before any stream delivered a byte. The stream's context ends with the grace
-		// period, which must not cut this read short: it ends with the context of the caller's
-		// Stop instead.
+	if s.needsFinalRead() {
+		// Stopped before any stream delivered a byte, or before the log caught up after a stream
+		// broke off. The stream's context ends with the grace period, which must not cut this read
+		// short: it ends with the context of the caller's Stop instead.
 		readCtx, cancelRead := s.finalReadContext(parent)
 		body, _, err := s.log.GetBufferWithOptions(readCtx, options)
 		cancelRead()
@@ -351,6 +356,20 @@ func (s *StreamedLog) gotData() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.receivedData
+}
+
+// needsFinalRead reports whether Stop has to read the whole log: no stream delivered anything, or
+// the last stream broke off and its replacement has not reached the last redirected message yet,
+// so the messages after the break are still missing. The messages that were already redirected
+// are skipped, as in a reopened stream.
+func (s *StreamedLog) needsFinalRead() bool {
+	s.mu.Lock()
+	missing := !s.receivedData || s.streamBroken || !s.replayedUntil.IsZero() && s.replaySkipCount > 0
+	s.mu.Unlock()
+	if missing && s.gotData() {
+		s.prepareReopen()
+	}
+	return missing
 }
 
 // redirectStream redirects one log stream until it ends or Stop cuts it off. It reports whether
@@ -388,6 +407,7 @@ func (s *StreamedLog) prepareReopen() {
 	defer s.mu.Unlock()
 	s.replayedUntil = s.lastRedirected
 	s.replaySkipCount = s.lastRedirectedCount
+	s.streamBroken = true
 	s.buffer.Reset()
 	s.scanned = 0
 }

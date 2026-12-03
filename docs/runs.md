@@ -158,7 +158,7 @@ if err := streamed.Stop(ctx); err != nil {
 | `Prefix` | `*string` | Written in front of every message. The default is `"{Actor name} runId:{run ID} -> "`, which costs two requests (the run and its Actor); a non-nil `Prefix`, an empty one included, skips them. |
 | `Since` | `*time.Time` | Drops the messages logged before this time. Nil redirects the whole log. To continue a redirection after a restart, pass `LastRedirectedAt` plus one millisecond. |
 | `FromStart` | `*bool` | Deprecated: use `Since`. `false` drops the messages that were logged before the redirection was created. Default `true`. `Since` takes precedence. |
-| `Disabled` | `bool` | Turns the redirection off in `ActorStartOptions.Log`. |
+| `Disabled` | `bool` | Turns the redirection off in `ActorStartOptions.Log` and `TaskStartOptions.Log`. |
 
 The log is split into messages at the timestamps the platform puts in front of each of them, so a
 message that spans several lines is written as one, even when its lines arrive in separate reads;

@@ -346,6 +346,38 @@ func TestStreamedLogReopensABrokenStreamWithoutRepeatingMessages(t *testing.T) {
 	}
 }
 
+// Stop while a broken stream is waiting to be reopened must not lose the messages that the stream
+// had not delivered: Stop reads the whole log, and skips what was redirected already.
+func TestStreamedLogStoppedWhileWaitingToReopenReadsTheRestOfTheLog(t *testing.T) {
+	ab := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n"
+	full := ab + "2026-10-30T10:00:02.000Z c\n"
+	backend := &logBackend{
+		streamBodies:   []string{ab, full},
+		streamTailErrs: []error{io.ErrUnexpectedEOF, nil},
+		fullLog:        full,
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return streamed.waitingToReopen() })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	want := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n2026-10-30T10:00:02.000Z c\n"
+	if got := out.String(); got != want {
+		t.Fatalf("every message must be redirected once, in order:\n got %q\nwant %q", got, want)
+	}
+	if backend.fullLogReads() != 1 {
+		t.Fatalf("expected one read of the whole log, got %d", backend.fullLogReads())
+	}
+}
+
 // A reopened stream that breaks off before it reaches the last redirected message ends the
 // redirection with an error, as it would loop without making progress otherwise.
 func TestStreamedLogStopsWhenTheReopenedStreamBreaksOffAgainTooEarly(t *testing.T) {
@@ -950,4 +982,11 @@ func (s *StreamedLog) stoppedEarly() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.done) > 0
+}
+
+// waitingToReopen reports whether the last log stream broke off and no stream has replaced it.
+func (s *StreamedLog) waitingToReopen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streamBroken
 }

@@ -193,7 +193,7 @@ decoding the response fail.
 | `client.Schedules()` / `client.Schedule(id)` | `*ScheduleCollectionClient` / `*ScheduleClient` | List/create schedules; manage a single schedule. |
 | `client.Webhooks()` / `client.Webhook(id)` | `*WebhookCollectionClient` / `*WebhookClient` | List/create webhooks; manage and test a single webhook. |
 | `client.WebhookDispatches()` / `client.WebhookDispatch(id)` | `*WebhookDispatchCollectionClient` / `*WebhookDispatchClient` | List/inspect webhook dispatches. |
-| `client.Store()` | `*StoreCollectionClient` | Browse, iterate and search the Apify Store. |
+| `client.Store()` | `*StoreCollectionClient` | Browse, iterate and search Apify Store. |
 | `client.Me()` / `client.User(id)` | `*UserClient` | Account details, usage and limits (for your own account or your organization with `User(id)`). |
 | `client.Log(buildOrRunID)` | `*LogClient` | Read or stream a build/run log. |
 | `client.Actor(id).Server()` | `*ActorServerClient` | Send requests to a Server Actor (formerly Actor Standby) and get its URL and OpenAPI specification. See [docs/server_actors.md](docs/server_actors.md). |

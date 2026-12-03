@@ -158,9 +158,18 @@ func (c *ActorClient) StartRaw(ctx context.Context, input []byte, options ActorS
 // The stream is sent as it is, once: the request is neither compressed nor retried, since a retry
 // would send what the first attempt left of the stream, and a redirect comes back as an error.
 // Hence options.WaitForResources is ignored, as the start is never retried. The client closes the
-// stream when the call ends, if it is an [io.Closer].
+// stream when the call ends, if it is an [io.Closer]. The upload is bound by the "long" timeout
+// tier, as the stream may be large.
 func (c *ActorClient) StartStream(ctx context.Context, input io.Reader, options ActorStartOptions) (ActorRun, error) {
-	return c.startWithStream(ctx, input, options, c.startTimeout(options))
+	return c.startWithStream(ctx, input, options, extendForServerWait(c.ctx.longTimeout(), options.WaitForFinish))
+}
+
+// contentTypeOr returns options.ContentType, or fallback if it is unset or empty.
+func (o ActorStartOptions) contentTypeOr(fallback string) string {
+	if o.ContentType != nil && *o.ContentType != "" {
+		return *o.ContentType
+	}
+	return fallback
 }
 
 // startTimeout is the timeout of a start request: the "medium" tier, extended to cover the time
@@ -175,25 +184,18 @@ func (c *ActorClient) startTimeout(options ActorStartOptions) time.Duration {
 func (c *ActorClient) startWithBody(ctx context.Context, body []byte, defaultContentType string, options ActorStartOptions, timeout time.Duration) (ActorRun, error) {
 	params := NewQueryParams()
 	options.apply(params)
-	contentType := defaultContentType
-	if options.ContentType != nil && *options.ContentType != "" {
-		contentType = *options.ContentType
-	}
+	contentType := options.contentTypeOr(defaultContentType)
 	return startWaitingForResources(ctx, options.WaitForResources, func() (ActorRun, error) {
 		return postWithBody[ActorRun](ctx, c.ctx.withoutTimeoutRetry(), "runs", params, body, contentType, timeout)
 	})
 }
 
-// startWithStream starts the Actor with a streamed input of the content type from
-// options.ContentType, or application/octet-stream.
+// startWithStream starts the Actor with a streamed input, which has the content type
+// application/octet-stream unless options.ContentType is set.
 func (c *ActorClient) startWithStream(ctx context.Context, input io.Reader, options ActorStartOptions, timeout time.Duration) (ActorRun, error) {
 	params := NewQueryParams()
 	options.apply(params)
-	contentType := "application/octet-stream"
-	if options.ContentType != nil && *options.ContentType != "" {
-		contentType = *options.ContentType
-	}
-	return postStream[ActorRun](ctx, c.ctx, "runs", params, input, contentType, timeout)
+	return postStream[ActorRun](ctx, c.ctx, "runs", params, input, options.contentTypeOr("application/octet-stream"), timeout)
 }
 
 // Call starts the Actor and waits for it to finish. waitSecs bounds the wait, and nil waits
