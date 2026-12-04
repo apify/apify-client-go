@@ -5,6 +5,14 @@ All notable changes to the Apify Go client are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1] - 2026-12-04
+
+### Changed
+
+- `APISpecVersion` is `v2-2026-12-04T092717Z`. The spec changes since `v2-2026-12-02T102104Z` only
+  reword the 401 Unauthorized response and its examples (`token-not-provided` and
+  `user-or-token-not-found`). No endpoint, parameter or schema changed.
+
 ## [0.17.0] - 2026-12-03
 
 ### Added
