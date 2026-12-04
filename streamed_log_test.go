@@ -44,10 +44,16 @@ type logBackend struct {
 	rawOnStream   bool
 	streamChunks  []string // when set, the stream serves these pieces, one per read
 	streamTailErr error    // makes the stream fail with this error after its body
+	// streamTailErrs makes the i-th stream (the last entry repeats) fail with its error after its
+	// body; a nil entry lets that stream end cleanly.
+	streamTailErrs []error
 	// blockFullLog makes the read of the whole log wait until its request is canceled.
 	blockFullLog bool
 	// holdStream keeps the live stream open after its body, until the request is canceled.
 	holdStream bool
+	// holdStreamFrom, when positive, keeps open every stream from the one with this 1-based number
+	// on, as holdStream does.
+	holdStreamFrom int
 	// fullLogFailure, when set, makes the read of the whole log fail with this status after
 	// fullLogDelay.
 	fullLogFailure int
@@ -102,6 +108,12 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+func (b *logBackend) streamRequests() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.streamCalls
+}
+
 func (b *logBackend) fullLogReads() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -128,11 +140,16 @@ func (b *logBackend) Do(req *http.Request) (*http.Response, error) {
 			if b.streamChunks != nil {
 				reader = &chunkReader{chunks: append([]string(nil), b.streamChunks...)}
 			}
-			if b.holdStream {
+			if b.holdStream || b.holdStreamFrom > 0 && b.streamCalls >= b.holdStreamFrom {
 				reader = &holdingReader{data: reader, ctx: req.Context()}
 			}
 			if b.streamTailErr != nil {
 				reader = &failingReader{data: reader, err: b.streamTailErr}
+			}
+			if len(b.streamTailErrs) > 0 {
+				if err := b.streamTailErrs[min(b.streamCalls-1, len(b.streamTailErrs)-1)]; err != nil {
+					reader = &failingReader{data: reader, err: err}
+				}
 			}
 			return ok(reader)
 		}
@@ -230,6 +247,222 @@ func TestStreamedLogDropsMessagesBeforeTheStartWhenNotFromStart(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "old") {
 		t.Fatalf("a message logged before the redirection was created must be dropped: %q", out.String())
+	}
+}
+
+func TestStreamedLogDropsMessagesBeforeSince(t *testing.T) {
+	log := "2026-10-30T10:00:00.000Z old\n2026-10-30T10:00:01.000Z newer\n2026-10-30T10:00:02.000Z newest\n"
+	backend := &logBackend{streamBodies: []string{log}}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	since := time.Date(2026, 10, 30, 10, 0, 1, 0, time.UTC)
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr(""), Since: &since})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Contains(out.String(), "newest") })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "2026-10-30T10:00:01.000Z newer\n2026-10-30T10:00:02.000Z newest\n" {
+		t.Fatalf("only the messages from Since on must be redirected: %q", got)
+	}
+}
+
+func TestStreamedLogSinceTakesPrecedenceOverFromStart(t *testing.T) {
+	log := "2026-10-30T10:00:00.000Z old\n2026-10-30T10:00:01.000Z new\n"
+	backend := &logBackend{streamBodies: []string{log}}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	since := time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC)
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr(""), Since: &since, FromStart: Ptr(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Contains(out.String(), "new") })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "old") {
+		t.Fatalf("Since is before the first message, so it must be redirected: %q", out.String())
+	}
+}
+
+func TestStreamedLogReportsTheLastRedirectedMessage(t *testing.T) {
+	backend := &logBackend{streamBodies: []string{sampleLog}}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := streamed.LastRedirectedAt(); ok {
+		t.Fatal("nothing is redirected before the start")
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Contains(out.String(), "last message") })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last, ok := streamed.LastRedirectedAt()
+	if want := time.Date(2026, 10, 30, 10, 0, 2, 0, time.UTC); !ok || !last.Equal(want) {
+		t.Fatalf("LastRedirectedAt = %v, %v, want %v", last, ok, want)
+	}
+}
+
+// A stream that is cut off after it delivered data, while the run goes on, is reopened. The
+// reopened stream replays the log from its start, and the messages that were already redirected
+// are not written again, also those that share a millisecond.
+func TestStreamedLogReopensABrokenStreamWithoutRepeatingMessages(t *testing.T) {
+	first := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:00.000Z b\n2026-10-30T10:00:01.000Z c\n"
+	backend := &logBackend{
+		streamBodies:   []string{first, first + "2026-10-30T10:00:02.000Z d\n"},
+		streamTailErrs: []error{io.ErrUnexpectedEOF, nil},
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Contains(out.String(), " d\n") })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	want := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:00.000Z b\n2026-10-30T10:00:01.000Z c\n2026-10-30T10:00:02.000Z d\n"
+	if got := out.String(); got != want {
+		t.Fatalf("every message must be redirected once, in order:\n got %q\nwant %q", got, want)
+	}
+	if backend.streamCalls != 2 {
+		t.Fatalf("expected the broken stream to be reopened once, got %d stream requests", backend.streamCalls)
+	}
+}
+
+// Stop while a broken stream is waiting to be reopened must not lose the messages that the stream
+// had not delivered: Stop reads the whole log, and skips what was redirected already.
+func TestStreamedLogStoppedWhileWaitingToReopenReadsTheRestOfTheLog(t *testing.T) {
+	ab := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n"
+	full := ab + "2026-10-30T10:00:02.000Z c\n"
+	backend := &logBackend{
+		streamBodies:   []string{ab, full},
+		streamTailErrs: []error{io.ErrUnexpectedEOF, nil},
+		fullLog:        full,
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return streamed.waitingToReopen() })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	want := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n2026-10-30T10:00:02.000Z c\n"
+	if got := out.String(); got != want {
+		t.Fatalf("every message must be redirected once, in order:\n got %q\nwant %q", got, want)
+	}
+	if backend.fullLogReads() != 1 {
+		t.Fatalf("expected one read of the whole log, got %d", backend.fullLogReads())
+	}
+}
+
+// Stop while the reopened stream is still replaying the messages that were redirected already must
+// not lose the messages after them: the stream is cut off by the grace period, and Stop reads the
+// whole log, skipping what was redirected.
+func TestStreamedLogStoppedWhileTheReopenedStreamReplaysReadsTheRestOfTheLog(t *testing.T) {
+	ab := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n"
+	full := ab + "2026-10-30T10:00:02.000Z c\n"
+	backend := &logBackend{
+		// The reopened stream replays a, and then holds until it is cut off.
+		streamBodies:   []string{ab, "2026-10-30T10:00:00.000Z a\n"},
+		streamTailErrs: []error{io.ErrUnexpectedEOF, nil},
+		holdStreamFrom: 2,
+		fullLog:        full,
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return backend.streamRequests() == 2 && !streamed.waitingToReopen() })
+	if err := streamed.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	want := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n2026-10-30T10:00:02.000Z c\n"
+	if got := out.String(); got != want {
+		t.Fatalf("every message must be redirected once, in order:\n got %q\nwant %q", got, want)
+	}
+	if backend.fullLogReads() != 1 {
+		t.Fatalf("expected one read of the whole log, got %d", backend.fullLogReads())
+	}
+}
+
+// A reopened stream that breaks off before it reaches the last redirected message ends the
+// redirection with an error, as it would loop without making progress otherwise.
+func TestStreamedLogStopsWhenTheReopenedStreamBreaksOffAgainTooEarly(t *testing.T) {
+	first := "2026-10-30T10:00:00.000Z a\n2026-10-30T10:00:01.000Z b\n2026-10-30T10:00:02.000Z c\n"
+	backend := &logBackend{
+		streamBodies:   []string{first, "2026-10-30T10:00:00.000Z a\n"},
+		streamTailErrs: []error{io.ErrUnexpectedEOF},
+	}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return backend.streamRequests() == 2 })
+	waitFor(t, func() bool { return streamed.stoppedEarly() })
+	err = streamed.Stop(ctx)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "broke off again") {
+		t.Fatalf("expected the error of the second break, got %v", err)
+	}
+	if got := strings.Count(out.String(), "\n"); got != 2 {
+		t.Fatalf("a and b must be redirected once each, got %q", out.String())
+	}
+}
+
+// A stream that breaks off before it delivered any data is not reopened: its error ends the
+// redirection.
+func TestStreamedLogDoesNotReopenAStreamThatBrokeBeforeAnyData(t *testing.T) {
+	backend := &logBackend{streamBodies: []string{""}, streamTailErrs: []error{io.ErrUnexpectedEOF}}
+	out := &syncBuffer{}
+	ctx := context.Background()
+	streamed, _, err := testClient(backend, 0).Run("run1").NewStreamedLog(ctx, StreamedLogOptions{Output: out, Prefix: Ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := streamed.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return streamed.stoppedEarly() })
+	if err := streamed.Stop(ctx); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected the error of the stream, got %v", err)
+	}
+	if backend.streamRequests() != 1 {
+		t.Fatalf("expected one stream request, got %d", backend.streamRequests())
 	}
 }
 
@@ -659,6 +892,53 @@ func TestCallWithDisabledLogRedirectionRequestsNoLog(t *testing.T) {
 	}
 }
 
+// A task call redirects the log of its run as an Actor call does, whether the input is a value or a
+// stream, and it can turn that off.
+func TestTaskCallRedirectsTheLogOfTheRun(t *testing.T) {
+	calls := map[string]func(c *ApifyClient, options TaskStartOptions) (ActorRun, error){
+		"Call": func(c *ApifyClient, options TaskStartOptions) (ActorRun, error) {
+			return c.Task("task1").Call(context.Background(), nil, options, Ptr(int64(0)))
+		},
+		"CallStream": func(c *ApifyClient, options TaskStartOptions) (ActorRun, error) {
+			return c.Task("task1").CallStream(context.Background(), strings.NewReader("{}"), options, Ptr(int64(0)))
+		},
+	}
+	for name, call := range calls {
+		t.Run(name+" redirects", func(t *testing.T) {
+			out := &syncBuffer{}
+			backend := &callLogBackend{logBackend: logBackend{streamBodies: []string{sampleLog}, fullLog: sampleLog}}
+			got, err := call(testClient(backend, 0), TaskStartOptions{Log: &StreamedLogOptions{Output: out}})
+			if err != nil || got.Status != "SUCCEEDED" {
+				t.Fatalf("%s: %+v, %v", name, got, err)
+			}
+			if !strings.Contains(out.String(), "hello-world runId:run1 -> 2026-10-30T10:00:02.000Z last message") {
+				t.Fatalf("the log must be redirected with the prefix of the Actor and the run: %q", out.String())
+			}
+		})
+		t.Run(name+" with the redirection disabled", func(t *testing.T) {
+			backend := &callLogBackend{logBackend: logBackend{streamBodies: []string{sampleLog}, fullLog: sampleLog}}
+			if _, err := call(testClient(backend, 0), TaskStartOptions{Log: &StreamedLogOptions{Disabled: true}}); err != nil {
+				t.Fatal(err)
+			}
+			if backend.streamCalls != 0 || backend.fullLogCalls != 0 {
+				t.Fatalf("no log may be requested, got %d stream and %d full reads", backend.streamCalls, backend.fullLogCalls)
+			}
+		})
+	}
+}
+
+func TestATaskCallGoesOnWhenTheLogRedirectionFails(t *testing.T) {
+	out := &syncBuffer{}
+	backend := &callLogBackend{logBackend: logBackend{streamBodies: []string{sampleLog}, streamErr: errors.New("boom")}, pollDelay: 100 * time.Millisecond}
+	got, err := testClient(backend, 0).Task("task1").Call(context.Background(), nil, TaskStartOptions{Log: &StreamedLogOptions{Output: out, Prefix: Ptr("")}}, Ptr(int64(0)))
+	if err != nil || got.Status != "SUCCEEDED" {
+		t.Fatalf("a failing log redirection must not fail the call: %+v, %v", got, err)
+	}
+	if !strings.Contains(out.String(), "Log redirection stopped due to error") || !strings.Contains(out.String(), "boom") {
+		t.Fatalf("the failure must be reported: %q", out.String())
+	}
+}
+
 func TestACallGoesOnWhenTheLogRedirectionFails(t *testing.T) {
 	out := &syncBuffer{}
 	backend := &callLogBackend{logBackend: logBackend{streamBodies: []string{sampleLog}, streamErr: errors.New("boom")}, pollDelay: 100 * time.Millisecond}
@@ -716,7 +996,7 @@ func TestStreamedLogRedirectsALargeMessageQuickly(t *testing.T) {
 	}
 	log.WriteString("2026-10-30T10:00:01.000Z next\n")
 	out := &syncBuffer{}
-	streamed := &StreamedLog{output: out, fromStart: true}
+	streamed := &StreamedLog{output: out}
 	body := []byte(log.String())
 
 	started := time.Now()
@@ -732,4 +1012,19 @@ func TestStreamedLogRedirectsALargeMessageQuickly(t *testing.T) {
 	if got := strings.Count(out.String(), "\n"); got != lines+2 {
 		t.Fatalf("redirected %d lines, want %d", got, lines+2)
 	}
+}
+
+// stoppedEarly reports whether the redirection ended by itself and waits for Stop to collect its
+// result.
+func (s *StreamedLog) stoppedEarly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.done) > 0
+}
+
+// waitingToReopen reports whether the last log stream broke off and no stream was opened since.
+func (s *StreamedLog) waitingToReopen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streamBroken
 }

@@ -20,6 +20,10 @@ const (
 	// the request rate while a run waits long to start.
 	emptyLogStreamRetry    = 500 * time.Millisecond
 	emptyLogStreamMaxRetry = 5 * time.Second
+	// brokenLogStreamReopen is how long a [StreamedLog] waits before it reopens a log stream that
+	// broke off before its end. The API cuts off a stream that has carried no data for several
+	// minutes even though the run goes on.
+	brokenLogStreamReopen = time.Second
 	// stopGrace is how long [StreamedLog.Stop] waits for the messages already in flight before it
 	// aborts the log stream.
 	stopGrace = time.Second
@@ -54,22 +58,28 @@ type StreamedLogOptions struct {
 	// which costs two requests (the run and its Actor); a non-nil Prefix (an empty one included)
 	// skips them.
 	Prefix *string
+	// Since drops the messages logged before this time, and redirects the later ones. Nil
+	// redirects the whole log. To continue a redirection after a restart, pass the time of
+	// [StreamedLog.LastRedirectedAt] plus one millisecond.
+	Since *time.Time
 	// FromStart controls whether messages logged before the redirection was created are
-	// redirected too (default true). With false, they are dropped.
+	// redirected too (default true). With false, they are dropped. Since takes precedence.
+	//
+	// Deprecated: Use Since, with the time of the creation of the redirection for the same effect.
 	FromStart *bool
 }
 
 // StreamedLog redirects the live log of an Actor run to a writer, one prefixed line per message.
 // Get one from [RunClient.NewStreamedLog], and begin and end the redirection with
-// [StreamedLog.Start] and [StreamedLog.Stop]. Messages logged before the redirection was created
-// are skipped if FromStart is false. A log that is still empty is reopened until it delivers its
-// first bytes.
+// [StreamedLog.Start] and [StreamedLog.Stop]. Messages logged before Since are skipped. A log that
+// is still empty is reopened until it delivers its first bytes. When the log stream is cut off
+// while the run is still going, the stream is reopened and the redirection resumes after the last
+// redirected message.
 type StreamedLog struct {
-	log       *LogClient
-	output    io.Writer
-	prefix    string
-	startedAt time.Time
-	fromStart bool
+	log    *LogClient
+	output io.Writer
+	prefix string
+	since  *time.Time
 
 	mu           sync.Mutex // serializes writes to output and guards the fields below
 	running      bool
@@ -81,6 +91,17 @@ type StreamedLog struct {
 	done         chan error
 	buffer       bytes.Buffer
 	scanned      int // how much of the buffer was searched for message timestamps
+
+	receivedData bool // whether a log stream has delivered a byte since Start
+	streamBroken bool // whether the last log stream broke off, until a new stream is opened
+	// lastRedirected is the time of the last redirected message, and lastRedirectedCount how many
+	// redirected messages carry it, since several messages can share a millisecond.
+	lastRedirected      time.Time
+	lastRedirectedCount int
+	// A reopened stream replays the messages before replayedUntil, and the first replaySkipCount
+	// messages at it, which were already redirected.
+	replayedUntil   time.Time
+	replaySkipCount int
 }
 
 // NewStreamedLog creates the redirection of this run's log, which does nothing until
@@ -119,13 +140,26 @@ func (c *RunClient) NewStreamedLog(ctx context.Context, options StreamedLogOptio
 	if output == nil {
 		output = os.Stderr
 	}
+	since := options.Since
+	if since == nil && options.FromStart != nil && !*options.FromStart {
+		now := time.Now()
+		since = &now
+	}
 	return &StreamedLog{
-		log:       c.Log(),
-		output:    output,
-		prefix:    prefix,
-		startedAt: time.Now(),
-		fromStart: options.FromStart == nil || *options.FromStart,
+		log:    c.Log(),
+		output: output,
+		prefix: prefix,
+		since:  since,
 	}, true, nil
+}
+
+// LastRedirectedAt returns the time of the last redirected message, and false if nothing has been
+// redirected yet. To continue the redirection after a restart, pass it plus one millisecond as
+// [StreamedLogOptions.Since].
+func (s *StreamedLog) LastRedirectedAt() (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastRedirected, s.lastRedirectedCount > 0
 }
 
 // Start begins the redirection in the background. The redirection also ends when ctx is done.
@@ -146,6 +180,10 @@ func (s *StreamedLog) Start(ctx context.Context) error {
 	s.done = make(chan error, 1)
 	s.buffer.Reset()
 	s.scanned = 0
+	s.receivedData = false
+	s.streamBroken = false
+	s.replayedUntil = time.Time{}
+	s.replaySkipCount = 0
 	go func() {
 		s.done <- s.streamLog(ctx, streamCtx)
 	}()
@@ -153,10 +191,12 @@ func (s *StreamedLog) Start(ctx context.Context) error {
 }
 
 // Stop ends the redirection and returns the error that stopped it early, if any. Messages in
-// flight get up to one second. If the stream delivered nothing, Stop reads the whole log in one
-// request, so that a short run is not lost. ctx bounds the wait, the final read included: when it
-// ends first, Stop returns its error, unless the context given to Start ended first, which ends
-// the redirection on purpose. It returns an error if the redirection is not running or is already
+// flight get up to one second. If the stream delivered nothing, a short run that finished before
+// the stream connected would be lost, and if the stream was cut off and its replacement has not
+// caught up, the messages after the cut would be. In both cases Stop reads the whole log in one
+// request and redirects what is missing. ctx bounds the wait, the final read included: when it ends
+// first, Stop returns its error, unless the context given to Start ended first, which ends the
+// redirection on purpose. It returns an error if the redirection is not running or is already
 // stopping.
 func (s *StreamedLog) Stop(ctx context.Context) error {
 	s.mu.Lock()
@@ -256,25 +296,12 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 	raw := true
 	options := LogOptions{Raw: &raw}
 	retry := emptyLogStreamRetry
-	gotBytes := false
 
-	for !gotBytes {
-		if s.isStopping() {
-			// The stream's context ends with the grace period, which must not cut this read
-			// short: it ends with the context of the caller's Stop instead.
-			readCtx, cancelRead := s.finalReadContext(parent)
-			body, _, err := s.log.GetBufferWithOptions(readCtx, options)
-			cancelRead()
-			if err != nil {
-				return &logReadError{err: err}
-			}
-			s.consume(body)
-			break
-		}
+	for !s.isStopping() {
 		stream, err := s.log.StreamWithOptions(streamCtx, options)
 		if err != nil {
 			if s.isStopping() && parent.Err() == nil {
-				continue // the grace period ended while connecting: read the log in one request
+				break // the grace period ended while connecting
 			}
 			return err
 		}
@@ -283,45 +310,166 @@ func (s *StreamedLog) redirect(parent, streamCtx context.Context) error {
 		}
 		if s.isStopping() {
 			_ = stream.Close()
-			continue
+			break
 		}
-		var readErr error
-		gotBytes, readErr = s.consumeStream(stream)
+		s.mu.Lock()
+		s.streamBroken = false
+		s.mu.Unlock()
+		brokeOff, readErr := s.redirectStream(streamCtx, stream)
 		_ = stream.Close()
-		if readErr != nil && streamCtx.Err() == nil {
+		if readErr != nil {
 			s.flush()
 			return readErr
 		}
-		if !gotBytes {
-			select {
-			case <-time.After(retry):
-			case <-s.wake:
-			case <-streamCtx.Done():
-			}
+		if s.gotData() && !brokeOff && !s.isStopping() {
+			// The stream ended after it had delivered data: it carried the whole log of a
+			// finished run. A stream that Stop cut off goes on below, as its replay may not
+			// have caught up.
+			s.flush()
+			return nil
+		}
+		pause := brokenLogStreamReopen
+		if !s.gotData() {
+			pause = retry
 			retry = min(retry*2, emptyLogStreamMaxRetry)
 		}
+		select {
+		case <-time.After(pause):
+		case <-s.wake:
+		case <-streamCtx.Done():
+		}
+	}
+	if s.needsFinalRead() {
+		// Stopped before any stream delivered a byte, or before the log caught up after a stream
+		// broke off. The stream's context ends with the grace period, which must not cut this read
+		// short: it ends with the context of the caller's Stop instead. The read replays the whole
+		// log, so the messages that were already redirected are skipped, as in a reopened stream.
+		if s.gotData() {
+			s.prepareReopen()
+		}
+		readCtx, cancelRead := s.finalReadContext(parent)
+		body, _, err := s.log.GetBufferWithOptions(readCtx, options)
+		cancelRead()
+		if err != nil {
+			return &logReadError{err: err}
+		}
+		s.consume(body)
 	}
 	s.flush()
 	return nil
 }
 
-// consumeStream redirects the messages of stream and reports whether it delivered any byte. It
-// reads until the end of the stream or an error; Stop ends it by cancelling the stream after its
-// grace period, so the messages in flight are not lost.
-func (s *StreamedLog) consumeStream(stream io.Reader) (bool, error) {
+func (s *StreamedLog) gotData() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.receivedData
+}
+
+// needsFinalRead reports whether Stop has to read the whole log: no stream delivered anything, or
+// the last stream broke off and no stream replaced it, or its replacement has not reached the last
+// redirected message yet. The messages after the break are still missing then.
+func (s *StreamedLog) needsFinalRead() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.receivedData || s.streamBroken || !s.replayedUntil.IsZero() && s.replaySkipCount > 0
+}
+
+// redirectStream redirects one log stream until it ends or Stop cuts it off. It reports whether
+// the stream broke off and has to be opened again, which only a stream that delivered data
+// before can: the error that ended it is returned in the other cases, except when the stream was
+// cut off on purpose.
+func (s *StreamedLog) redirectStream(streamCtx context.Context, stream io.Reader) (bool, error) {
+	err := s.consumeStream(stream)
+	if err == nil || streamCtx.Err() != nil {
+		return false, nil
+	}
+	if !s.gotData() || s.isStopping() || !isBrokenStreamRead(err) {
+		return false, err
+	}
+	if !s.replayCaughtUp() {
+		return false, fmt.Errorf("the reopened log stream broke off again before it reached the last redirected message: %w", err)
+	}
+	s.prepareReopen()
+	return true, nil
+}
+
+// isBrokenStreamRead reports whether err, returned while reading a log stream, means that the
+// transport cut the stream off. A timeout counts, since the transport ends a stream that has
+// carried no data for a while with one.
+func isBrokenStreamRead(err error) bool {
+	return isTimeoutError(err) || !isContextError(err)
+}
+
+// prepareReopen makes the reopened stream redirect only the messages after the last redirected
+// one. The API cannot continue a log stream from a given point, so the reopened stream replays the
+// log from its start. The incomplete message in the buffer was not redirected, so it is replayed
+// too.
+func (s *StreamedLog) prepareReopen() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.replayedUntil = s.lastRedirected
+	s.replaySkipCount = s.lastRedirectedCount
+	s.streamBroken = true
+	s.buffer.Reset()
+	s.scanned = 0
+}
+
+// replayCaughtUp reports whether the current stream got at least as far as the stream before it.
+func (s *StreamedLog) replayCaughtUp() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replayedUntil.IsZero() || s.replaySkipCount == 0
+}
+
+// isReplayed reports whether a message of a reopened stream was already redirected before the
+// stream was reopened.
+func (s *StreamedLog) isReplayed(logged time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replayedUntil.IsZero() {
+		return false
+	}
+	if logged.Before(s.replayedUntil) {
+		return true
+	}
+	if logged.Equal(s.replayedUntil) && s.replaySkipCount > 0 {
+		s.replaySkipCount--
+		return true
+	}
+	s.replayedUntil = time.Time{}
+	return false
+}
+
+// rememberRedirected records the time of a redirected message.
+func (s *StreamedLog) rememberRedirected(logged time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastRedirectedCount > 0 && logged.Equal(s.lastRedirected) {
+		s.lastRedirectedCount++
+		return
+	}
+	s.lastRedirected = logged
+	s.lastRedirectedCount = 1
+}
+
+// consumeStream redirects the messages of stream until the end of the stream or an error, and
+// returns that error. Stop ends it by cancelling the stream after its grace period, so the
+// messages in flight are not lost.
+func (s *StreamedLog) consumeStream(stream io.Reader) error {
 	chunk := make([]byte, logReadChunkBytes)
-	gotBytes := false
 	for {
 		n, err := stream.Read(chunk)
 		if n > 0 {
-			gotBytes = true
+			s.mu.Lock()
+			s.receivedData = true
+			s.mu.Unlock()
 			s.consume(chunk[:n])
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return gotBytes, nil
+				return nil
 			}
-			return gotBytes, err
+			return err
 		}
 	}
 }
@@ -375,12 +523,18 @@ func (s *StreamedLog) redirectMessages(text string) {
 			contentEnd = markers[i+1][0]
 		}
 		timestamp := text[marker[2]:marker[3]]
-		if !s.fromStart {
-			if logged, err := time.Parse(time.RFC3339Nano, timestamp); err == nil && logged.Before(s.startedAt) {
-				continue
-			}
+		logged, err := time.Parse(time.RFC3339Nano, timestamp)
+		parsed := err == nil
+		if parsed && s.isReplayed(logged) {
+			continue
+		}
+		if parsed && s.since != nil && logged.Before(*s.since) {
+			continue
 		}
 		s.write(strings.TrimSpace(timestamp + text[marker[3]:contentEnd]))
+		if parsed {
+			s.rememberRedirected(logged)
+		}
 	}
 }
 
@@ -389,6 +543,16 @@ func (s *StreamedLog) write(message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, _ = fmt.Fprintf(s.output, "%s%s\n", s.prefix, message)
+}
+
+// waitForFinishWithLog waits for the run to finish and redirects its log meanwhile, the way
+// [ActorClient.Call] and [TaskClient.Call] do. A failure of the redirection never fails the wait,
+// since the run has already started and the caller has to get it.
+func waitForFinishWithLog(ctx context.Context, run *RunClient, options *StreamedLogOptions, waitSecs *int64) (ActorRun, error) {
+	streamed := startLogRedirection(ctx, run, options)
+	finished, err := run.WaitForFinish(ctx, waitSecs)
+	stopLogRedirection(ctx, streamed, options)
+	return finished, err
 }
 
 // startLogRedirection starts redirecting the log of run, as [ActorClient.Call] does by default.

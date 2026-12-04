@@ -5,6 +5,55 @@ All notable changes to the Apify Go client are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-03
+
+### Added
+
+- `StoreCollectionClient.Search`, with `StoreSearchOptions` and `StoreSearchResult`, for a text
+  search of Store Actors. The API answers it with one page of at most 100 Actors by relevance, and
+  `Search` sends one request, requires a non-empty `StoreSearchOptions.Search`, and returns the
+  Actors and the limit.
+- `KeyValueStoreClient.SetRecordStream` and `SetRecordStreamWithEncoding`, `ActorClient.StartStream`
+  and `CallStream`, and `TaskClient.StartStream` and `CallStream`, which send an `io.Reader` as the
+  record value or the run input, so a large body is not held in memory. The stream is sent once,
+  without compression or retries, and a redirect is an error. A task input stream holds a JSON
+  object.
+- `ActorStoreListItem.Categories`, `Stats` (the new `StoreActorStats`) and `IsVerified`.
+- `TaskStartOptions.Log`, for the log redirection of `TaskClient.Call` and `CallStream`.
+- `StreamedLogOptions.Since` and `StreamedLog.LastRedirectedAt`. A log stream that is cut off while
+  the run goes on is reopened, and the redirection resumes after the last redirected message.
+
+### Changed
+
+- `StoreCollectionClient.List` and `Iterate` go through Apify Store in Store order. Paging through a
+  search repeated the same Actors without end, as the API ignores the offset for it, so a search
+  now goes through `StoreCollectionClient.Search`.
+- `TaskClient.Call` now redirects the log of the run to `os.Stderr` while it waits, as
+  `ActorClient.Call` does. Set `TaskStartOptions.Log.Disabled` to turn it off.
+- An `io.Reader` as `ActorServerRequestOptions.Body` is sent as a stream. Before, it was serialized
+  as JSON.
+- `categories`, `stats` and `isVerified` of a Store Actor are no longer in
+  `ActorStoreListItem.Extra`.
+- `ActorVersionCollectionClient.Create` and `ActorVersionClient.Update` use the long timeout tier,
+  since a version can carry its source files.
+- Updated the documentation of `StoreListOptions` to the OpenAPI specification: the comma-separated
+  `Category` IDs, and `IncludeUnrunnableActors` and `ResponseFormat`.
+- Documented that the signature of `DatasetClient.CreateItemsPublicURL` and
+  `KeyValueStoreClient.CreateKeysPublicURL` grants access to everything in the storage, and when
+  `BuildClient.GetOpenAPIDefinition` needs a token.
+- Added the `APIFY_AI` run origin to the `LastRunOptions.Origin` examples.
+- `APISpecVersion` is `v2-2026-12-02T102104Z`.
+
+### Deprecated
+
+- `StreamedLogOptions.FromStart`. Use `Since`.
+
+### Removed
+
+- `StoreListOptions.Search` (use `StoreCollectionClient.Search`) and `SortBy`, which the API
+  ignores.
+- `StoreListOptions.AllowsAgenticUsers`, as the API no longer has the filter.
+
 ## [0.16.2] - 2026-11-24
 
 ### Security

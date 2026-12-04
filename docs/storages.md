@@ -23,7 +23,7 @@ Single dataset: `client.Dataset(id)`:
 | `DownloadItems(ctx, DownloadItemsFormat, DatasetDownloadOptions) ([]byte, error)` | Export items (JSON, JSONL, CSV, XLSX, XML, RSS, HTML — see the format constants below). |
 | `DownloadItemsStream(ctx, DownloadItemsFormat, DatasetDownloadOptions) (io.ReadCloser, error)` | Like `DownloadItems`, but as a stream for a large export; close when done. |
 | `GetStatistics(ctx) (json.RawMessage, error)` | Dataset statistics. |
-| `CreateItemsPublicURL(ctx, DatasetListItemsOptions, expiresInSecs *int64) (string, error)` | Signed public items URL, served as `json`. `expiresInSecs` must be positive (nil for a URL that never expires); zero or a negative value is an error returned before any request. |
+| `CreateItemsPublicURL(ctx, DatasetListItemsOptions, expiresInSecs *int64) (string, error)` | Signed public items URL, served as `json`. `expiresInSecs` must be positive (nil for a URL that never expires); zero or a negative value is an error returned before any request. The signature grants read access to all items until it expires. The options are plain query parameters that it does not cover, so anyone who holds the URL can change or remove them. |
 | `CreateItemsPublicURLWithFormat(ctx, DatasetListItemsOptions, expiresInSecs *int64, DownloadItemsFormat) (string, error)` | Like `CreateItemsPublicURL`, but lets the URL serve another export format (CSV, XLSX, ...). An empty format defaults to `json`. |
 
 The `Dataset` value returned by `Get`/`GetOrCreate`/`Update` and listed by `List`/`Iterate`:
@@ -174,6 +174,8 @@ Single store: `client.KeyValueStore(id)`:
 | `GetRecordStream(ctx, key) (*KeyValueStoreRecordStream, bool, error)` | Like `GetRecord`, but the value is a stream for a large record; close when done. |
 | `GetRecordStreamWithOptions(ctx, key, GetRecordOptions)` | Stream with options. |
 | `SetRecordRaw(ctx, key, value []byte, contentType string) error` | Write raw bytes, sent as they are: the client does not parse or convert the value, whatever the content type (so `application/json` bytes must already be valid JSON). |
+| `SetRecordStream(ctx, key, value io.Reader, contentType string) error` | Write a value read from a stream, such as a file, so it is not held in memory. The stream is sent once: the request is not compressed or retried and a redirect is an error. The client closes the stream when the call ends, if it is an `io.Closer`. To upload with retries, read the value into bytes and use `SetRecordRaw`. |
+| `SetRecordStreamWithEncoding(ctx, key, value io.Reader, contentType, contentEncoding string) error` | Like `SetRecordStream`, for a stream that is already compressed. `contentEncoding`, such as `gzip`, `br`, `zstd`, or `deflate`, is sent as the `Content-Encoding` header. |
 | `SetRecordRawWithOptions(ctx, key, value []byte, contentType string, SetRecordOptions) error` | Like `SetRecordRaw`, with `ContentEncoding` (the value is already compressed, as with `SetRecordRawWithEncoding`) and `DoNotRetryTimeouts` (an upload that times out fails at once instead of being retried). |
 | `SetRecordRawWithEncoding(ctx, key, value []byte, contentType, contentEncoding string) error` | Write raw bytes that are already compressed (`contentEncoding` e.g. `"gzip"`, `"br"`, `"zstd"`, `"deflate"`): sent as-is under `Content-Encoding`, skipping the client's own request compression so the value is never compressed twice. |
 | `SetRecordJSON(ctx, key, value any) error` | Write JSON. |
@@ -181,7 +183,7 @@ Single store: `client.KeyValueStore(id)`:
 | `RecordExists(ctx, key) (bool, error)` | HEAD check. |
 | `DeleteRecord(ctx, key) error` | Delete a record. |
 | `GetRecordPublicURL(ctx, key) (string, error)` | Signed public record URL. |
-| `CreateKeysPublicURL(ctx, expiresInSecs *int64) (string, error)` | Signed public key-list URL. `expiresInSecs` must be positive (nil for a URL that never expires); zero or a negative value is an error returned before any request. |
+| `CreateKeysPublicURL(ctx, expiresInSecs *int64) (string, error)` | Signed public key-list URL. `expiresInSecs` must be positive (nil for a URL that never expires); zero or a negative value is an error returned before any request. The signature grants access to the list of all keys until it expires. |
 
 The `KeyValueStore` value returned by `Get`/`GetOrCreate`/`Update` and listed by `List`/`Iterate`:
 

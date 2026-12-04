@@ -3,6 +3,7 @@ package apify
 import (
 	"context"
 	"encoding/json"
+	"io"
 )
 
 // ListKeysOptions configures [KeyValueStoreClient.ListKeys].
@@ -273,6 +274,32 @@ func (c *KeyValueStoreClient) SetRecordRawWithEncoding(ctx context.Context, key 
 	return c.setRecord(ctx, key, value, contentType, contentEncoding, true, false)
 }
 
+// SetRecordStream stores a record whose value is read from a stream, for a large value that is not
+// held in memory, such as a file. The stream is sent as it is, once: the request is neither
+// compressed nor retried, since a retry would send what the first attempt left of the stream, and
+// a redirect comes back as an error. The client closes the stream when the call ends, if it is an
+// [io.Closer]. To upload with retries, read the value into bytes and use
+// [KeyValueStoreClient.SetRecordRaw].
+func (c *KeyValueStoreClient) SetRecordStream(ctx context.Context, key string, value io.Reader, contentType string) error {
+	return c.setRecordStream(ctx, key, value, contentType, "")
+}
+
+// SetRecordStreamWithEncoding is [KeyValueStoreClient.SetRecordStream] for a stream that is
+// already compressed. contentEncoding, such as "gzip", "br", "zstd" or "deflate", is sent as the
+// Content-Encoding header.
+func (c *KeyValueStoreClient) SetRecordStreamWithEncoding(ctx context.Context, key string, value io.Reader, contentType, contentEncoding string) error {
+	return c.setRecordStream(ctx, key, value, contentType, contentEncoding)
+}
+
+func (c *KeyValueStoreClient) setRecordStream(ctx context.Context, key string, value io.Reader, contentType, contentEncoding string) error {
+	safeKey, err := safePathSegment(key)
+	if err != nil {
+		closeStream(value)
+		return err
+	}
+	return putStream(ctx, c.ctx, "records/"+safeKey, NewQueryParams(), value, contentType, contentEncoding)
+}
+
 // setRecord is the shared implementation of the SetRecord methods. preEncoded sends value exactly
 // as given under contentEncoding (which may be empty), skipping the client's own request
 // compression; doNotRetryTimeouts makes an upload attempt that timed out fail at once.
@@ -367,6 +394,8 @@ func (c *KeyValueStoreClient) GetRecordPublicURL(ctx context.Context, key string
 // As with GetRecordPublicURL, a signature is appended for private stores. expiresInSecs
 // optionally bounds the validity of a signed URL (nil for non-expiring); it must be positive, and
 // a zero or negative value is an error returned before any request is sent.
+//
+// The signature grants access to the list of all keys of the store until it expires.
 func (c *KeyValueStoreClient) CreateKeysPublicURL(ctx context.Context, expiresInSecs *int64) (string, error) {
 	if err := validateExpiresInSecs(expiresInSecs); err != nil {
 		return "", err

@@ -130,8 +130,8 @@ run's metadata. The commonly used fields:
 
 ## Log redirection
 
-`ActorClient.Call` redirects the log of the run while it waits (set `ActorStartOptions.Log` to
-change where it goes or turn it off). To redirect the log of any run, create a `StreamedLog`:
+`ActorClient.Call` and `TaskClient.Call` redirect the log of the run while they wait (set
+`ActorStartOptions.Log` or `TaskStartOptions.Log` to change where it goes or turn it off). To redirect the log of any run, create a `StreamedLog`:
 
 ```go
 streamed, found, err := client.Run(runID).NewStreamedLog(ctx, apify.StreamedLogOptions{Output: os.Stdout})
@@ -156,22 +156,31 @@ if err := streamed.Stop(ctx); err != nil {
 |---|---|---|
 | `Output` | `io.Writer` | Receives every message, one per line, with the prefix. Defaults to `os.Stderr`. Writes are serialized. |
 | `Prefix` | `*string` | Written in front of every message. The default is `"{Actor name} runId:{run ID} -> "`, which costs two requests (the run and its Actor); a non-nil `Prefix`, an empty one included, skips them. |
-| `FromStart` | `*bool` | `false` drops the messages that were logged before the redirection was created. Default `true`. |
-| `Disabled` | `bool` | Turns the redirection off in `ActorStartOptions.Log`. |
+| `Since` | `*time.Time` | Drops the messages logged before this time. Nil redirects the whole log. To continue a redirection after a restart, pass `LastRedirectedAt` plus one millisecond. |
+| `FromStart` | `*bool` | Deprecated: use `Since`. `false` drops the messages that were logged before the redirection was created. Default `true`. `Since` takes precedence. |
+| `Disabled` | `bool` | Turns the redirection off in `ActorStartOptions.Log` and `TaskStartOptions.Log`. |
 
 The log is split into messages at the timestamps the platform puts in front of each of them, so a
 message that spans several lines is written as one, even when its lines arrive in separate reads;
 the last message is therefore written when the next one starts or the log ends. `Start` begins the
 redirection in the background, and it also ends when the `ctx` it got is done. `Stop` gives the
-messages in flight up to one second, then aborts the stream; if the stream delivered nothing yet,
-it reads the whole log in one request, so a short run that finished before the stream connected is
-not lost. The `ctx` given to `Stop` bounds that wait and that read: when it is done first, `Stop`
-returns its error and the rest of the log is not redirected, unless the `ctx` given to `Start`
-ended first, which ends the redirection on purpose and is not an error. When both end at about the
-same time, either result is possible. A second `Stop` while one is running returns an error. A log
-that has no bytes yet (the run has not logged anything) is reopened, pausing from 500ms up to 5s,
-until its first bytes arrive. `Stop` returns the error that ended the redirection early, if any;
-`Call` reports it on the redirection's output and goes on.
+messages in flight up to one second, then aborts the stream. If the stream delivered nothing yet, a
+short run that finished before the stream connected would be lost, and if the stream was cut off and
+its replacement has not caught up with the messages already redirected, the messages after the cut
+would be. In both cases it reads the whole log in one request and redirects what is missing. The
+`ctx` given to `Stop` bounds that wait and that read: when it is done first, `Stop` returns its
+error and the rest of the log is not redirected, unless the `ctx` given to `Start` ended first,
+which ends the redirection on purpose and is not an error. When both end at about the same time,
+either result is possible. A second `Stop` while one is running returns an error. A log that has no
+bytes yet (the run has not logged anything) is reopened, pausing from 500ms up to 5s, until its
+first bytes arrive. A stream that is cut off after it delivered data, which the API does with a
+stream that carried no data for several minutes while the run goes on, is reopened after one second.
+The API cannot continue a stream from a given point, so the reopened stream replays the log from its
+start, and the messages that were already redirected are skipped. If the reopened stream breaks off
+again before it reaches the last redirected message, the redirection ends with an error.
+`LastRedirectedAt() (time.Time, bool)` returns the time of the last redirected message, and false if
+there is none yet. `Stop` returns the error that ended the redirection early, if any; `Call` reports
+it on the redirection's output and goes on.
 
 ## Live iteration of dataset items
 

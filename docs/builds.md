@@ -18,7 +18,7 @@ single build with `client.Build(id)`, and an Actor's builds with `client.Actor(i
 | `Abort(ctx) (Build, error)` | Abort the build. |
 | `Delete(ctx) error` | Delete the build. |
 | `WaitForFinish(ctx, waitSecs *int64) (Build, error)` | Poll until the build is terminal. |
-| `GetOpenAPIDefinition(ctx) (json.RawMessage, bool, error)` | The build's generated OpenAPI document. |
+| `GetOpenAPIDefinition(ctx) (json.RawMessage, bool, error)` | The build's generated OpenAPI document. Needs no token if the Actor is public or the build's owner allows "Anyone with ID can read"; otherwise the token must have access to the build. |
 | `Log() *LogClient` | The build's log. |
 
 ```go
