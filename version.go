@@ -6,4 +6,4 @@ const ClientVersion = "0.17.1"
 
 // APISpecVersion is the `info.version` of the Apify OpenAPI specification that this client was
 // last updated against.
-const APISpecVersion = "v2-2026-12-04T092717Z"
+const APISpecVersion = "v2-2026-12-11T101351Z"
