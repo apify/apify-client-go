@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `APISpecVersion` is `v2-2026-12-11T101351Z`. The spec changes since `v2-2026-12-02T102104Z` only
+- `APISpecVersion` is `v2-2026-12-11T143942Z`. The spec changes since `v2-2026-12-02T102104Z` only
   restrict the 401 error types and update descriptions, which the client does not model.
 
 ## [0.17.0] - 2026-12-03
