@@ -68,8 +68,8 @@ func TestActorStoreListItemParsesStatsAndCategories(t *testing.T) {
 	}
 }
 
-// An Actor carries its Store listing state as typed fields: a pending listing has a null flag,
-// and an Actor that was never delisted has no delistedAt.
+// An Actor carries its Store listing state as typed fields: a null flag (never listed, or a
+// pending listing) stays nil, and an Actor that was never delisted has no delistedAt.
 func TestActorParsesListingState(t *testing.T) {
 	var listed Actor
 	mustUnmarshal(t, `{"id":"a1","isListed":true,"listedAt":"2026-03-02T10:15:00.000Z","delistedAt":null}`, &listed)
