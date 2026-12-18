@@ -72,6 +72,9 @@ The `Actor` value returned by `Get`/`Create`/`Update` and listed by `List`:
 | `CreatedAt` | `*time.Time` | When the Actor was created. |
 | `ModifiedAt` | `*time.Time` | When the Actor was last modified. |
 | `StandbyURL` | `*string` | URL of the Actor's server (normalized), set for a Server Actor. See [Server Actors](server_actors.md). |
+| `IsListed` | `*bool` | Whether the Actor is listed in Apify Store. Nil while the listing is pending. |
+| `ListedAt` | `*time.Time` | When the Actor was last listed in Apify Store. Delisting does not clear it. |
+| `DelistedAt` | `*time.Time` | When the Actor was last delisted from Apify Store. Listing again does not clear it. |
 | `Extra` | `map[string]json.RawMessage` | Any other fields returned by the API. |
 
 ## Single Actor

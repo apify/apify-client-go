@@ -67,3 +67,19 @@ func TestActorStoreListItemParsesStatsAndCategories(t *testing.T) {
 		t.Errorf("unexpected minimal item %+v", minimal)
 	}
 }
+
+// An Actor carries its Store listing state as typed fields: a pending listing has a null flag,
+// and an Actor that was never delisted has no delistedAt.
+func TestActorParsesListingState(t *testing.T) {
+	var listed Actor
+	mustUnmarshal(t, `{"id":"a1","isListed":true,"listedAt":"2026-03-02T10:15:00.000Z","delistedAt":null}`, &listed)
+	if listed.IsListed == nil || !*listed.IsListed || listed.ListedAt == nil || listed.ListedAt.Year() != 2026 || listed.DelistedAt != nil {
+		t.Errorf("unexpected listed Actor %+v", listed)
+	}
+
+	var pending Actor
+	mustUnmarshal(t, `{"id":"a2","isListed":null}`, &pending)
+	if pending.IsListed != nil || pending.ListedAt != nil || len(pending.Extra) != 0 {
+		t.Errorf("unexpected pending Actor %+v", pending)
+	}
+}
