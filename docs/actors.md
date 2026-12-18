@@ -58,7 +58,7 @@ page, err := client.Actors().List(ctx, apify.ActorListOptions{My: apify.Ptr(true
 
 ### `Actor` fields
 
-The `Actor` value returned by `Get`/`Create`/`Update` and listed by `List`. `IsListed`, `ListedAt`, and `DelistedAt` are always nil in the items of `List`:
+`Get`, `Create`, and `Update` return an `Actor`, and `List` lists them. `IsListed`, `ListedAt`, and `DelistedAt` are always nil in the items of `List`. The fields are:
 
 | Field | Type | Meaning |
 |---|---|---|
