@@ -91,6 +91,6 @@ func TestActorParsesListingState(t *testing.T) {
 	var pending Actor
 	mustUnmarshal(t, `{"id":"a2","isListed":null}`, &pending)
 	if pending.IsListed != nil || pending.ListedAt != nil || len(pending.Extra) != 0 {
-		t.Errorf("unexpected pending Actor %s, extra %v", listingStateJSON(pending), pending.Extra)
+		t.Errorf("unexpected pending Actor %s, extra %s", listingStateJSON(pending), pending.Extra)
 	}
 }
