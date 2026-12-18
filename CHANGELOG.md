@@ -9,12 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `Actor.IsListed`, `ListedAt` and `DelistedAt`, the Store listing state of an Actor.
+- `Actor.IsListed`, `ListedAt`, and `DelistedAt`, the Store listing state of an Actor.
 
 ### Changed
 
-- `APISpecVersion` is `v2-2026-12-17T150442Z`. The other spec changes since
-  `v2-2026-12-11T143942Z` update descriptions and add an endpoint the client does not model.
+- `APISpecVersion` is `v2-2026-12-17T150442Z`.
+- `isListed`, `listedAt`, and `delistedAt` are no longer in the `Extra` map of `Actor`.
 
 ## [0.17.1] - 2026-12-11
 
