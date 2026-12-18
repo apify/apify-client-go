@@ -1,6 +1,7 @@
 package apify_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	apify "github.com/apify/apify-client-go"
@@ -49,6 +50,16 @@ func TestListActors(t *testing.T) {
 	}
 }
 
+// listingState renders the Store listing fields of an Actor, with the values behind the pointers.
+func listingState(actor apify.Actor) string {
+	state, _ := json.Marshal(map[string]any{
+		"isListed":   actor.IsListed,
+		"listedAt":   actor.ListedAt,
+		"delistedAt": actor.DelistedAt,
+	})
+	return string(state)
+}
+
 func TestGetActor(t *testing.T) {
 	client := requireClient(t)
 	ctx, cancel := testContext(t)
@@ -69,7 +80,7 @@ func TestGetActor(t *testing.T) {
 	}
 	// A new private Actor was never listed in the Store.
 	if got.IsListed != nil || got.ListedAt != nil || got.DelistedAt != nil {
-		t.Errorf("a new Actor has no listing state, got %v %v %v", got.IsListed, got.ListedAt, got.DelistedAt)
+		t.Errorf("a new Actor has no listing state, got %s", listingState(got))
 	}
 }
 
@@ -84,7 +95,7 @@ func TestGetListedStoreActor(t *testing.T) {
 		t.Fatalf("get hello-world: ok=%v err=%v", ok, err)
 	}
 	if got.IsListed == nil || !*got.IsListed || got.ListedAt == nil {
-		t.Errorf("a Store Actor is listed, got %v %v", got.IsListed, got.ListedAt)
+		t.Errorf("a Store Actor is listed, got %s", listingState(got))
 	}
 }
 
