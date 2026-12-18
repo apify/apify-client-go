@@ -2,6 +2,7 @@ package apify
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -65,5 +66,31 @@ func TestActorStoreListItemParsesStatsAndCategories(t *testing.T) {
 	mustUnmarshal(t, `{"id":"a2","name":"n","username":"u","title":"T","categories":null,"stats":{"totalUsers":0,"actorReviewRating":0,"actorReviewCount":0}}`, &minimal)
 	if minimal.Categories != nil || minimal.IsVerified != nil {
 		t.Errorf("unexpected minimal item %+v", minimal)
+	}
+}
+
+// listingStateJSON renders the Store listing fields of an Actor, with the values behind the pointers.
+func listingStateJSON(actor Actor) string {
+	state, _ := json.Marshal(map[string]any{
+		"isListed":   actor.IsListed,
+		"listedAt":   actor.ListedAt,
+		"delistedAt": actor.DelistedAt,
+	})
+	return string(state)
+}
+
+// An Actor carries its Store listing state as typed fields: a null flag (never listed, or a
+// pending listing) stays nil, and an Actor that was never delisted has no delistedAt.
+func TestActorParsesListingState(t *testing.T) {
+	var listed Actor
+	mustUnmarshal(t, `{"id":"a1","isListed":true,"listedAt":"2026-03-02T10:15:00.000Z","delistedAt":null}`, &listed)
+	if listed.IsListed == nil || !*listed.IsListed || listed.ListedAt == nil || listed.ListedAt.Year() != 2026 || listed.DelistedAt != nil {
+		t.Errorf("unexpected listed Actor %s", listingStateJSON(listed))
+	}
+
+	var pending Actor
+	mustUnmarshal(t, `{"id":"a2","isListed":null}`, &pending)
+	if pending.IsListed != nil || pending.ListedAt != nil || len(pending.Extra) != 0 {
+		t.Errorf("unexpected pending Actor %s, extra %s", listingStateJSON(pending), pending.Extra)
 	}
 }
