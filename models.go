@@ -63,6 +63,15 @@ type Actor struct {
 	// StandbyURL is the URL of the Actor's server, normalized, which [ActorServerClient] sends
 	// requests to. Nil when the Actor is not a Server Actor.
 	StandbyURL *string `json:"standbyUrl,omitempty"`
+	// IsListed reports whether the Actor is listed in Apify Store. Nil while the listing is
+	// pending.
+	IsListed *bool `json:"isListed,omitempty"`
+	// ListedAt is when the Actor was last listed in Apify Store. Delisting the Actor does not
+	// clear it. Nil when the API does not send it.
+	ListedAt *time.Time `json:"listedAt,omitempty"`
+	// DelistedAt is when the Actor was last delisted from Apify Store. Listing the Actor again
+	// does not clear it. Nil when the API does not send it.
+	DelistedAt *time.Time `json:"delistedAt,omitempty"`
 	// Extra holds any other fields returned by the API.
 	Extra Extra `json:"-"`
 }

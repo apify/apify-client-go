@@ -5,6 +5,17 @@ All notable changes to the Apify Go client are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-18
+
+### Added
+
+- `Actor.IsListed`, `ListedAt` and `DelistedAt`, the Store listing state of an Actor.
+
+### Changed
+
+- `APISpecVersion` is `v2-2026-12-17T150442Z`. The other spec changes since
+  `v2-2026-12-11T143942Z` update descriptions and add an endpoint the client does not model.
+
 ## [0.17.1] - 2026-12-11
 
 ### Changed
