@@ -289,7 +289,7 @@ func main() {
 
 - `apify.ClientVersion` — the semantic version of this library.
 - `apify.APISpecVersion` — the Apify OpenAPI spec version this client was built against
-  (`v2-2026-12-17T150442Z`).
+  (`v2-2026-12-18T135643Z`).
 
 ### Releasing
 
