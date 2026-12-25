@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `APISpecVersion` is `v2-2026-12-18T135643Z`. The spec changes since `v2-2026-12-17T150442Z` only reword descriptions and add `GET /users/me/identity`, which the client does not model.
+- `APISpecVersion` is `v2-2026-12-18T135643Z`.
 - `isListed`, `listedAt`, and `delistedAt` are no longer in the `Extra` map of `Actor`.
 
 ## [0.17.1] - 2026-12-11

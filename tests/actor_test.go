@@ -78,7 +78,7 @@ func TestGetActor(t *testing.T) {
 	if !ok || got.ID != created.ID {
 		t.Fatalf("expected to fetch created actor, got ok=%v %+v", ok, got)
 	}
-	// A new private Actor was never listed in the Store.
+	// A new private Actor was never listed in Apify Store.
 	if got.IsListed != nil || got.ListedAt != nil || got.DelistedAt != nil {
 		t.Errorf("a new Actor has no listing state, got %s", listingState(got))
 	}

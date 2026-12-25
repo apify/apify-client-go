@@ -65,7 +65,7 @@ type Actor struct {
 	StandbyURL *string `json:"standbyUrl,omitempty"`
 	// IsListed reports whether the Actor is listed in Apify Store. Nil if the Actor was never
 	// listed, the listing is pending, or the response does not carry it, as in the items of
-	// [ActorCollectionClient.List].
+	// [ActorCollectionClient.List] and [ActorCollectionClient.Iterate].
 	IsListed *bool `json:"isListed,omitempty"`
 	// ListedAt is when the Actor was last listed in Apify Store. Delisting the Actor does not
 	// clear it. Nil when the Actor was never listed or the response does not carry it.

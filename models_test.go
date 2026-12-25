@@ -84,7 +84,7 @@ func listingStateJSON(actor Actor) string {
 func TestActorParsesListingState(t *testing.T) {
 	var listed Actor
 	mustUnmarshal(t, `{"id":"a1","isListed":true,"listedAt":"2026-03-02T10:15:00.000Z","delistedAt":null}`, &listed)
-	if listed.IsListed == nil || !*listed.IsListed || listed.ListedAt == nil || listed.ListedAt.Year() != 2026 || listed.DelistedAt != nil {
+	if listed.IsListed == nil || !*listed.IsListed || listed.ListedAt == nil || listed.ListedAt.Year() != 2026 || listed.DelistedAt != nil || len(listed.Extra) != 0 {
 		t.Errorf("unexpected listed Actor %s", listingStateJSON(listed))
 	}
 
